@@ -46,8 +46,11 @@ local ok = function(m) local s, r = pcall(require, m); return s and r end
 
 pcall(vim.cmd.colorscheme, "tokyonight-night")
 
+-- Optional clickable UI: lua/mouse_ui.lua (install.sh part 'mouseui')
+local mui = ok("mouse_ui") or {}
+
 if ok("neo-tree") then
-  require("neo-tree").setup({
+  require("neo-tree").setup(vim.tbl_deep_extend("force", {
     close_if_last_window = true,
     filesystem = {
       follow_current_file = { enabled = true },
@@ -55,7 +58,7 @@ if ok("neo-tree") then
       filtered_items = { hide_dotfiles = false, hide_gitignored = false },
     },
     window = { width = 30 },
-  })
+  }, mui.neotree or {}))
 end
 
 if ok("gitsigns") then
@@ -80,7 +83,12 @@ end
 if ok("diffview") then
   require("diffview").setup({ enhanced_diff_hl = true, view = { merge_tool = { layout = "diff3_mixed" } } })
 end
-if ok("lualine") then require("lualine").setup({ options = { theme = "tokyonight", globalstatus = true } }) end
+if ok("lualine") then
+  require("lualine").setup({
+    options = { theme = "tokyonight", globalstatus = true },
+    sections = mui.lualine_sections,
+  })
+end
 if ok("bufferline") then require("bufferline").setup({ options = { offsets = { { filetype = "neo-tree", text = "Explorer" } } } }) end
 if ok("telescope") then require("telescope").setup({}) end
 if ok("which-key") then require("which-key").setup({ delay = 300 }) end

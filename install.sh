@@ -11,17 +11,18 @@ TS="$(date +%Y%m%d%H%M%S)"
 BASHRC="$HOME/.bashrc"
 PROPS="$HOME/.termux/termux.properties"
 
-IDS=(copilot scroll keyboard neovim vscode creds gh)
+IDS=(copilot scroll keyboard neovim mouseui vscode creds gh)
 declare -A DESC=(
   [copilot]="Copilot CLI that runs in native Termux (glibc launcher fix)"
   [scroll]="Swipe-scrolling in Copilot CLI (runs it inside tmux)"
   [keyboard]="Keyboard toggle button in Termux's extra-keys bar"
   [neovim]="Neovim + 'cdev' workspace: see Copilot's changes live, VS Code-style"
+  [mouseui]="Tap/click-friendly Neovim: icon font, Explorer/Git/Diff/Terminal buttons (adds 'neovim')"
   [vscode]="code-server: VS Code in the browser, built-in Copilot ('vscode', 'vscode-stop')"
   [creds]="Encrypted GitHub login for git (Git Credential Manager + pass); asks for a passphrase"
   [gh]="GitHub CLI 'gh', using that encrypted login (adds 'creds' if needed)"
 )
-RECOMMENDED="copilot scroll keyboard neovim"
+RECOMMENDED="copilot scroll keyboard neovim mouseui"
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
@@ -47,6 +48,7 @@ is_installed() {
     scroll)   grep -qsxF "$(head -1 "$HERE/config/bashrc.d/copilot-tmux.sh")" "$BASHRC" ;;
     keyboard) grep -qs 'key: KEYBOARD' "$PROPS" ;;
     neovim)   [ -x "$PREFIX/bin/cdev" ] && cmp -s "$HERE/config/nvim/init.lua" "$HOME/.config/nvim/init.lua" ;;
+    mouseui)  cmp -s "$HERE/config/nvim/lua/mouse_ui.lua" "$HOME/.config/nvim/lua/mouse_ui.lua" && [ -f "$HOME/.termux/font.ttf" ] ;;
     vscode)   command -v code-server >/dev/null && [ -x "$PREFIX/bin/vscode-stop" ] ;;
     creds)    [ "$(git config --global credential.helper 2>/dev/null)" = manager-termux ] && [ -f "$HOME/.password-store/.gpg-id" ] ;;
     gh)       command -v gh >/dev/null && grep -qsxF "$(head -1 "$HERE/config/bashrc.d/gh.sh")" "$BASHRC" ;;
@@ -95,6 +97,23 @@ do_neovim() {
   install -m 755 "$HERE/bin/cdev" "$PREFIX/bin/cdev"
   info "Installing Neovim plugins (first run takes a minute)"
   nvim --headless "+lua vim.defer_fn(function() vim.cmd('qa!') end, 60000)" >/dev/null 2>&1 || true
+}
+
+do_mouseui() {
+  backup_copy "$HERE/config/nvim/lua/mouse_ui.lua" "$HOME/.config/nvim/lua/mouse_ui.lua"
+  # Nerd Font so icons show instead of boxes/odd characters
+  local font="$HOME/.termux/font.ttf" tmp="${TMPDIR:-$PREFIX/tmp}/nerdfont.$$"
+  if [ -f "$font" ] && [ -z "${FORCE_FONT:-}" ]; then
+    info "Keeping your existing $font (FORCE_FONT=1 to replace with JetBrainsMono Nerd Font)"
+  else
+    info "Installing JetBrainsMono Nerd Font as $font"
+    mkdir -p "$tmp" "$(dirname "$font")"
+    curl -fsSL -o "$tmp/f.tar.xz" https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.tar.xz
+    tar -xJf "$tmp/f.tar.xz" -C "$tmp" JetBrainsMonoNerdFontMono-Regular.ttf
+    backup_copy "$tmp/JetBrainsMonoNerdFontMono-Regular.ttf" "$font"
+    rm -rf "$tmp"
+  fi
+  command -v termux-reload-settings >/dev/null && termux-reload-settings || true
 }
 
 do_vscode() {
@@ -167,6 +186,9 @@ done
 if [ -n "${want[gh]:-}" ] && [ -z "${want[creds]:-}" ] && ! is_installed creds; then
   info "'gh' needs 'creds'; adding it."; want[creds]=1
 fi
+if [ -n "${want[mouseui]:-}" ] && [ -z "${want[neovim]:-}" ] && ! is_installed neovim; then
+  info "'mouseui' needs 'neovim'; adding it."; want[neovim]=1
+fi
 [ "${#want[@]}" -gt 0 ] || { echo "Nothing selected."; exit 0; }
 
 info "Updating package lists"
@@ -184,6 +206,7 @@ done
 echo; echo "Done. Run 'source ~/.bashrc' (or restart Termux). Then:"
 [ -n "${want[copilot]:-}${want[scroll]:-}" ] && echo "  copilot           Copilot CLI (/login on first run)"
 [ -n "${want[neovim]:-}" ] && echo "  cdev [dir]        Copilot + Neovim + shell as tmux tabs (--split for one screen)"
+[ -n "${want[mouseui]:-}" ] && echo "  (in Neovim)       tap Explorer/Git/Diff/LazyGit/Terminal in the bottom bar"
 [ -n "${want[vscode]:-}" ] && echo "  vscode [dir]      VS Code in the browser; 'vscode-stop' to stop it"
 [ -n "${want[creds]:-}${want[gh]:-}" ] && echo "  gh auth status    Sign in once with the code shown (github.com/login/device)"
 echo "See README.md for details."

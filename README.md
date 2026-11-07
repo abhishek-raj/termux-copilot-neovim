@@ -31,11 +31,12 @@ recommended set, or type `a` for everything. Parts already set up are marked `[i
 | 2 | `scroll` | Runs `copilot` inside tmux so swipe-scrolling works |
 | 3 | `keyboard` | Adds a ⌨ button to the extra-keys bar to open the keyboard |
 | 4 | `neovim` | Neovim config + `cdev` workspace for watching Copilot's changes live |
-| 5 | `vscode` | code-server (VS Code in the browser) with `vscode` / `vscode-stop` |
-| 6 | `creds` | Encrypted GitHub login for git (asks you to choose a passphrase) |
-| 7 | `gh` | GitHub CLI using that encrypted login (adds `creds` if needed) |
+| 5 | `mouseui` | Tap/click-friendly Neovim: Nerd Font icons, bottom-bar buttons (Explorer, Git, Diff, LazyGit, Terminal) and Files / Git / Open tabs in the explorer (adds `neovim` if needed) |
+| 6 | `vscode` | code-server (VS Code in the browser) with `vscode` / `vscode-stop` |
+| 7 | `creds` | Encrypted GitHub login for git (asks you to choose a passphrase) |
+| 8 | `gh` | GitHub CLI using that encrypted login (adds `creds` if needed) |
 
-Recommended (Enter): `copilot scroll keyboard neovim`. Without the menu:
+Recommended (Enter): `copilot scroll keyboard neovim mouseui`. Without the menu:
 `bash install.sh copilot scroll`, `bash install.sh all`, or `bash install.sh --help`.
 If a part fails, the others still run, and the installer prints the command to retry it.
 Then run `source ~/.bashrc` and start `copilot` (`/login` on first run).
@@ -96,6 +97,8 @@ No proot or Ubuntu installation is needed once this is applied.
 |---|---|
 | `scripts/fix-copilot-launcher.sh` → `$PREFIX/bin/copilot` | glibc launcher for Copilot CLI (Step 1) |
 | `config/nvim/init.lua` → `~/.config/nvim/init.lua` | Neovim config that looks and works like VS Code |
+| `config/nvim/lua/mouse_ui.lua` → `~/.config/nvim/lua/` | Optional clickable buttons and explorer tabs (`mouseui`); `init.lua` uses it only if present |
+| JetBrainsMono Nerd Font → `~/.termux/font.ttf` | Icon font for `mouseui`; an existing font is kept unless you run with `FORCE_FONT=1` |
 | `config/tmux.conf` → `~/.tmux.conf` | Mouse/touch on, focus events, tab-style status bar |
 | `bin/cdev` → `$PREFIX/bin/cdev` | Opens Copilot, Neovim and a shell as tmux tabs |
 | `bin/vscode` → `$PREFIX/bin/vscode` | Starts code-server and opens it in the browser |
