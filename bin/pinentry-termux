@@ -1,0 +1,223 @@
+#!/data/data/com.termux/files/usr/bin/python3
+"""pinentry for Termux that works without a usable terminal (tmux, Copilot CLI, background jobs).
+
+pinentry-curses draws on $GPG_TTY even when another program owns that terminal. This asks
+instead, in order of preference:
+  1. in an Android dialog (termux-dialog; needs the Termux:API app),
+  2. in a tmux popup on the attached tmux client (for example Copilot CLI running in tmux),
+  3. with pinentry-curses, as gpg would by default (fine in a plain Termux tab).
+PINENTRY_TERMUX_UI=dialog|tmux|curses in gpg-agent's environment picks one instead.
+Installed by `bash install.sh pinentry`, which sets it as pinentry-program in
+~/.gnupg/gpg-agent.conf.
+"""
+import json
+import os
+import re
+import select
+import signal
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+PREFIX = "/data/data/com.termux/files/usr"
+ENV = dict(os.environ, PATH=f"{PREFIX}/bin:{os.environ.get('PATH', '')}")
+ENV.pop("LD_PRELOAD", None)
+ENV.pop("LD_LIBRARY_PATH", None)
+ENV.pop("TMUX", None)  # address the default tmux server, not one inherited from the agent's starter
+ENV.pop("TMUX_PANE", None)
+TIMEOUT = 120  # seconds an unanswered prompt waits before it counts as cancelled
+POLL_SECONDS = 0.5
+CANCELLED = "ERR 83886179 Operation cancelled <Pinentry>"
+
+
+def run(args, **kwargs):
+    return subprocess.run(args, env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, **kwargs)
+
+
+def api_app_installed():
+    try:
+        return run(["/system/bin/pm", "path", "com.termux.api"], timeout=10).stdout.startswith("package:")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def tmux_client():
+    """The attached tmux client used most recently, or None."""
+    try:
+        lines = run(["tmux", "list-clients", "-F", "#{client_activity} #{client_name}"], timeout=10).stdout.split("\n")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    clients = [line.split(" ", 1) for line in lines if " " in line]
+    return max(clients, key=lambda c: int(c[0]) if c[0].isdigit() else 0)[1] if clients else None
+
+
+class Dialog:
+    """Android dialogs through termux-dialog. Without the app it would wait forever."""
+
+    @staticmethod
+    def available():
+        return shutil.which("termux-dialog", path=ENV["PATH"]) is not None and api_app_installed()
+
+    @staticmethod
+    def _ask(*args):
+        try:
+            return json.loads(run(["termux-dialog", *args], check=True, timeout=TIMEOUT).stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+
+    def pin(self, title, text):
+        result = self._ask("text", "-p", "-t", title)
+        # -1 is the OK button; anything else (Cancel, dismissed) cancels.
+        return result.get("text", "") if result and result.get("code") == -1 else None
+
+    def confirm(self, title, text):
+        # The confirm dialog reports only "yes" or "no" in its text, never a button code.
+        result = self._ask("confirm", "-t", text or title)
+        return bool(result) and result.get("text") == "yes"
+
+
+# Runs inside the popup. Replies through the FIFO: "P<pin>" or "Y" (yes) or "C" (cancel), then NUL.
+POPUP_SCRIPT = r'''
+reply() { printf '%s\0' "$1" > "$PINENTRY_FIFO"; exit; }
+trap 'reply C' INT TERM HUP
+printf '\n  %s\n' "$PINENTRY_TITLE"
+[ -n "$PINENTRY_TEXT" ] && printf '%s\n' "$PINENTRY_TEXT" | fold -s -w 56 | sed 's/^/  /'
+echo
+if [ "$PINENTRY_KIND" = pin ]; then
+  IFS= read -rs -p '  Passphrase (Ctrl+C cancels): ' p || reply C
+  reply "P$p"
+fi
+read -rn 1 -p '  Continue? [y/N] ' a || reply C
+case "$a" in y|Y) reply Y ;; *) reply C ;; esac
+'''
+
+
+class TmuxPopup:
+    """A popup on the attached tmux client; keystrokes go only to the popup."""
+
+    @staticmethod
+    def available():
+        return shutil.which("tmux", path=ENV["PATH"]) is not None and tmux_client() is not None
+
+    @staticmethod
+    def _ask(kind, title, text):
+        client = tmux_client()
+        if client is None:
+            return None
+        private = tempfile.mkdtemp(prefix="pinentry-")  # mode 0700
+        fifo = os.path.join(private, "reply")
+        os.mkfifo(fifo, 0o600)
+        # Opened read-write so there is always a writer: no EOF before the popup replies.
+        fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        popup = None
+        data = b""
+        try:
+            popup = subprocess.Popen(
+                ["tmux", "display-popup", "-c", client, "-E", "-w", "64", "-h", "12", "-T", " GnuPG ",
+                 "-e", f"PINENTRY_FIFO={fifo}", "-e", f"PINENTRY_KIND={kind}",
+                 "-e", f"PINENTRY_TITLE={title}", "-e", f"PINENTRY_TEXT={text}",
+                 "bash", "-c", POPUP_SCRIPT],
+                env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + TIMEOUT
+            while b"\0" not in data and time.monotonic() < deadline:
+                if select.select([fd], [], [], POLL_SECONDS)[0]:
+                    data += os.read(fd, 4096)
+                elif popup.poll() is not None:
+                    # The popup is gone (or never opened, e.g. another popup was already open
+                    # there): take a reply written just before it closed, else give up now.
+                    if select.select([fd], [], [], 0)[0]:
+                        data += os.read(fd, 4096)
+                    break
+            return data.split(b"\0", 1)[0].decode("utf-8", "replace") if b"\0" in data else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+        finally:
+            os.close(fd)
+            shutil.rmtree(private, ignore_errors=True)
+            # Still open without an answer (timed out, or this pinentry is being stopped): close
+            # it, so it does not keep taking keystrokes. Only ours: its command is still waiting.
+            if popup is not None and popup.poll() is None:
+                if b"\0" not in data:
+                    run(["tmux", "display-popup", "-C", "-c", client], timeout=10)
+                popup.kill()
+
+    def pin(self, title, text):
+        reply = self._ask("pin", title, text)
+        return reply[1:] if reply and reply.startswith("P") else None
+
+    def confirm(self, title, text):
+        return self._ask("confirm", title, text) == "Y"
+
+
+# gpg-agent stops a pinentry it no longer needs; clean up (close the popup) on the way out.
+for stop_signal in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(stop_signal, lambda number, frame: sys.exit(1))
+
+CHOICE = os.environ.get("PINENTRY_TERMUX_UI", "")
+if CHOICE == "dialog" or (not CHOICE and Dialog.available()):
+    UI = Dialog()
+elif CHOICE == "tmux" or (not CHOICE and TmuxPopup.available()):
+    UI = TmuxPopup()
+else:
+    os.execv(f"{PREFIX}/bin/pinentry-curses", [f"{PREFIX}/bin/pinentry-curses", *sys.argv[1:]])
+
+
+def unescape(text):
+    return re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), text)
+
+
+def escape(text):
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def send(line):
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
+def title(state):
+    if state.get("error"):
+        return state["error"]
+    match = re.search(r'"([^"]+)"', state.get("desc", ""))
+    return f"Passphrase for {match.group(1)}" if match else state.get("title") or "GnuPG passphrase"
+
+
+def main():
+    state = {}
+    send("OK Pleased to meet you")
+    for raw in sys.stdin:
+        command, _, arg = raw.rstrip("\r\n").partition(" ")
+        command = command.upper()
+        if command == "SETDESC":
+            state["desc"] = unescape(arg)
+        elif command == "SETTITLE":
+            state["title"] = unescape(arg)
+        elif command == "SETERROR":
+            state["error"] = unescape(arg)
+        elif command == "GETINFO":
+            flavor = "termux-dialog" if isinstance(UI, Dialog) else "tmux-popup"
+            info = {"flavor": flavor, "version": "1.1", "pid": str(os.getpid())}.get(arg)
+            if info is not None:
+                send(f"D {info}")
+        elif command == "GETPIN":
+            pin = UI.pin(title(state), state.get("desc", ""))
+            state.pop("error", None)
+            if pin is None:
+                send(CANCELLED)
+                continue
+            if pin:
+                send(f"D {escape(pin)}")
+        elif command in ("CONFIRM", "MESSAGE"):
+            confirmed = UI.confirm(state.get("title") or "GnuPG", state.get("desc", ""))
+            if command == "CONFIRM" and not confirmed:
+                send(CANCELLED)
+                continue
+        elif command == "BYE":
+            send("OK closing connection")
+            return
+        send("OK")
+
+
+main()

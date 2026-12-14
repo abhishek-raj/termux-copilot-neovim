@@ -35,6 +35,7 @@ recommended set, or type `a` for everything. Parts already set up are marked `[i
 | 6 | `vscode` | code-server (VS Code in the browser) with `vscode` / `vscode-stop` |
 | 7 | `creds` | Encrypted GitHub login for git (asks you to choose a passphrase) |
 | 8 | `gh` | GitHub CLI using that encrypted login (adds `creds` if needed) |
+| 9 | `pinentry` | Asks for the GPG passphrase in an Android pop-up (or, without the Termux:API app, a tmux popup), so `git push` works from Copilot and tmux, and keeps it unlocked for 8 hours |
 
 Recommended (Enter): `copilot scroll keyboard neovim mouseui`. Without the menu:
 `bash install.sh copilot scroll`, `bash install.sh all`, or `bash install.sh --help`.
@@ -104,6 +105,8 @@ No proot or Ubuntu installation is needed once this is applied.
 | `bin/vscode` → `$PREFIX/bin/vscode` | Starts code-server and opens it in the browser |
 | `bin/vscode-stop` → `$PREFIX/bin/vscode-stop` | Stops the code-server started by `vscode` |
 | `bin/git-credential-manager-termux` → `$PREFIX/bin/` | Runs Git Credential Manager on Termux's .NET (see GitHub credentials) |
+| `bin/pinentry-termux` → `$PREFIX/bin/` | GPG passphrase prompt as an Android pop-up or tmux popup (`pinentry`) |
+| `~/.gnupg/gpg-agent.conf` (3 lines set) | Uses `pinentry-termux` and caches the passphrase longer (`pinentry`) |
 | `config/bashrc.d/copilot-tmux.sh` → appended to `~/.bashrc` | `copilot` wrapper that always runs inside tmux |
 | `config/bashrc.d/gh.sh` → appended to `~/.bashrc` | `gh` wrapper that uses the encrypted login (see GitHub credentials) |
 | `config/termux.properties` → appended to `~/.termux/termux.properties` | ⌨ keyboard toggle button |
@@ -111,7 +114,7 @@ No proot or Ubuntu installation is needed once this is applied.
 
 Packages, by part: `copilot` → `nodejs` (if missing) `glibc-repo glibc-runner`;
 `scroll` → `tmux`; `neovim` → `neovim tmux lazygit ripgrep fd git termux-api`;
-`vscode` → `tur-repo code-server`; `creds` → `git-credential-manager pass gnupg`; `gh` → `gh`.
+`vscode` → `tur-repo code-server`; `creds` → `git-credential-manager pass gnupg`; `gh` → `gh`; `pinentry` → `gnupg python termux-api`.
 
 ## Usage
 
@@ -204,6 +207,24 @@ use one account for Copilot and another for your repos.
   `gh auth login` at all. That login has the `repo`, `gist` and `workflow` permissions, so
   `gh repo create` works; organization commands that need `read:org` may not. Install with
   `bash install.sh gh`.
+- **Passphrase prompt (`bash install.sh pinentry`):** gpg normally asks in the terminal named
+  by `GPG_TTY`. Copilot CLI and tmux inherit the `GPG_TTY` of the Termux tab they were started
+  from, so when Copilot runs `git push`, the prompt draws over that tab while tmux is also using
+  it: your keystrokes are split between the two and the push fails. This part installs
+  `pinentry-termux`, which asks in this order:
+  1. an Android pop-up (`termux-dialog`, from the
+     [Termux:API](https://wiki.termux.com/wiki/Termux:API) app; install it from the same place
+     as Termux);
+  2. without the app, a tmux popup over the screen you are using, such as Copilot running in
+     tmux (the `scroll` part); keystrokes go only to the popup, Ctrl+C cancels;
+  3. otherwise the usual terminal prompt, which works in a plain Termux tab.
+
+  `PINENTRY_TERMUX_UI=dialog`, `tmux` or `curses` in gpg-agent's environment picks one. An
+  unanswered prompt is cancelled after 2 minutes, so a push fails instead of hanging. It also keeps the passphrase
+  cached for 8 hours after last use, 24 hours at most (gpg's defaults are 10 minutes and 2 hours),
+  by setting `default-cache-ttl`, `max-cache-ttl` and `pinentry-program` in
+  `~/.gnupg/gpg-agent.conf`; other lines there are kept. The pop-ups may not appear while Termux
+  is in the background or the screen is off; switch to Termux when a push waits for one.
 - **If you forget the GPG passphrase:** the stored logins can't be recovered. Delete
   `~/.password-store` and the key (`gpg --delete-secret-and-public-key <id>`), run the script
   again, and sign in again. Your GitHub account and repos aren't affected.
@@ -219,6 +240,8 @@ use one account for Copilot and another for your repos.
 
 ```bash
 vscode-stop; rm -f $PREFIX/bin/cdev $PREFIX/bin/vscode $PREFIX/bin/vscode-stop
+rm -f $PREFIX/bin/pinentry-termux   # and its 3 lines in ~/.gnupg/gpg-agent.conf, then:
+gpgconf --reload gpg-agent
 rm -rf ~/.config/nvim ~/.local/share/nvim ~/.tmux.conf
 # Then remove the copilot() and gh() blocks from ~/.bashrc and the extra-keys lines from
 # ~/.termux/termux.properties (or restore the *.bak-* files).

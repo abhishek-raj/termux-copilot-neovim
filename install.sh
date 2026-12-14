@@ -11,7 +11,7 @@ TS="$(date +%Y%m%d%H%M%S)"
 BASHRC="$HOME/.bashrc"
 PROPS="$HOME/.termux/termux.properties"
 
-IDS=(copilot scroll keyboard neovim mouseui vscode creds gh)
+IDS=(copilot scroll keyboard neovim mouseui vscode creds gh pinentry)
 declare -A DESC=(
   [copilot]="Copilot CLI that runs in native Termux (glibc launcher fix)"
   [scroll]="Swipe-scrolling in Copilot CLI (runs it inside tmux)"
@@ -21,6 +21,7 @@ declare -A DESC=(
   [vscode]="code-server: VS Code in the browser, built-in Copilot ('vscode', 'vscode-stop')"
   [creds]="Encrypted GitHub login for git (Git Credential Manager + pass); asks for a passphrase"
   [gh]="GitHub CLI 'gh', using that encrypted login (adds 'creds' if needed)"
+  [pinentry]="GPG passphrase in an Android pop-up (or tmux popup), so git works from Copilot/tmux; unlocked 8 h"
 )
 RECOMMENDED="copilot scroll keyboard neovim mouseui"
 
@@ -52,6 +53,7 @@ is_installed() {
     vscode)   command -v code-server >/dev/null && [ -x "$PREFIX/bin/vscode-stop" ] ;;
     creds)    [ "$(git config --global credential.helper 2>/dev/null)" = manager-termux ] && [ -f "$HOME/.password-store/.gpg-id" ] ;;
     gh)       command -v gh >/dev/null && grep -qsxF "$(head -1 "$HERE/config/bashrc.d/gh.sh")" "$BASHRC" ;;
+    pinentry) [ -x "$PREFIX/bin/pinentry-termux" ] && grep -qsx "pinentry-program $PREFIX/bin/pinentry-termux" "$HOME/.gnupg/gpg-agent.conf" ;;
   esac
 }
 
@@ -141,6 +143,21 @@ do_gh() {
   gh config set git_protocol https >/dev/null 2>&1 || true
 }
 
+do_pinentry() {
+  pkgs gnupg python termux-api
+  install -m 755 "$HERE/bin/pinentry-termux" "$PREFIX/bin/"
+  # Keep the passphrase cached for 8 h after last use, 24 h at most (gpg's defaults: 10 min, 2 h).
+  local conf="$HOME/.gnupg/gpg-agent.conf" tmp="${TMPDIR:-$PREFIX/tmp}/gpg-agent.conf.$$"
+  [ -d "$HOME/.gnupg" ] || mkdir -m 700 "$HOME/.gnupg"
+  { grep -vE '^[[:space:]]*(pinentry-program|default-cache-ttl|max-cache-ttl)([[:space:]]|$)' "$conf" 2>/dev/null || true
+    printf 'default-cache-ttl 28800\nmax-cache-ttl 86400\npinentry-program %s\n' "$PREFIX/bin/pinentry-termux"
+  } > "$tmp"
+  backup_copy "$tmp" "$conf"; rm -f "$tmp"; chmod 600 "$conf"
+  gpgconf --reload gpg-agent 2>/dev/null || true
+  info "Install the Termux:API app (F-Droid or GitHub, same source as Termux) for an Android pop-up;"
+  info "without it, gpg asks in a tmux popup (e.g. over Copilot), else in the terminal."
+}
+
 # ---------------------------------------------------------------- selection
 usage() {
   echo "Usage: bash install.sh [all | <part>...]"
@@ -209,4 +226,5 @@ echo; echo "Done. Run 'source ~/.bashrc' (or restart Termux). Then:"
 [ -n "${want[mouseui]:-}" ] && echo "  (in Neovim)       tap Explorer/Git/Diff/LazyGit/Terminal in the bottom bar"
 [ -n "${want[vscode]:-}" ] && echo "  vscode [dir]      VS Code in the browser; 'vscode-stop' to stop it"
 [ -n "${want[creds]:-}${want[gh]:-}" ] && echo "  gh auth status    Sign in once with the code shown (github.com/login/device)"
+[ -n "${want[pinentry]:-}" ] && echo "  (git push)        GPG passphrase now asked in a pop-up"
 echo "See README.md for details."
