@@ -1,0 +1,13 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Shows a black screen until a key or tap: tmux's lock-command for AMOLED screens.
+# tmux turns mouse reporting off while locked, so it is turned on here for taps to count;
+# tmux turns it back on itself after the lock.
+printf '\033[?25l\033[0m\033[2J\033[H\033[?1000h\033[?1006h'
+saved=$(stty -g)
+stty -echo -icanon min 1 time 0
+dd bs=1 count=1 >/dev/null 2>&1
+# Swallow the rest of the key's or tap's escape sequence.
+stty -icanon min 0 time 1
+dd bs=64 count=4 >/dev/null 2>&1
+stty "$saved"
+printf '\033[?1006l\033[?1000l\033[?25h'

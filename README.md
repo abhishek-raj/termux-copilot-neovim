@@ -36,6 +36,7 @@ recommended set, or type `a` for everything. Parts already set up are marked `[i
 | 7 | `creds` | Encrypted GitHub login for git (asks you to choose a passphrase) |
 | 8 | `gh` | GitHub CLI using that encrypted login (adds `creds` if needed) |
 | 9 | `pinentry` | Asks for the GPG passphrase in an Android pop-up (or, without the Termux:API app, a tmux popup), so `git push` works from Copilot and tmux, and keeps it unlocked for 8 hours |
+| 10 | `amoled` | Care for AMOLED screens: black background and soft grey text, a dim tmux bar, a black screen after 5 idle minutes (any key or tap brings it back), and `notify "message"` for an alert with sound when a job finishes (see AMOLED screens) |
 
 Recommended (Enter): `copilot scroll keyboard neovim mouseui`. Without the menu:
 `bash install.sh copilot scroll`, `bash install.sh all`, or `bash install.sh --help`.
@@ -106,6 +107,9 @@ No proot or Ubuntu installation is needed once this is applied.
 | `bin/vscode-stop` → `$PREFIX/bin/vscode-stop` | Stops the code-server started by `vscode` |
 | `bin/git-credential-manager-termux` → `$PREFIX/bin/` | Runs Git Credential Manager on Termux's .NET (see GitHub credentials) |
 | `bin/pinentry-termux` → `$PREFIX/bin/` | GPG passphrase prompt as an Android pop-up or tmux popup (`pinentry`) |
+| `config/tmux-amoled.conf` → `~/.config/tmux/amoled.conf` | Dim tmux colours and the idle black screen (`amoled`); `~/.tmux.conf` reads it if present |
+| `config/colors-amoled.properties` → `~/.termux/colors.properties` | Black background, soft grey text (`amoled`) |
+| `bin/tmux-blank`, `bin/notify` → `$PREFIX/bin/` | The idle black screen, and notifications with sound (`amoled`) |
 | `~/.gnupg/gpg-agent.conf` (3 lines set) | Uses `pinentry-termux` and caches the passphrase longer (`pinentry`) |
 | `config/bashrc.d/copilot-tmux.sh` → appended to `~/.bashrc` | `copilot` wrapper that always runs inside tmux |
 | `config/bashrc.d/gh.sh` → appended to `~/.bashrc` | `gh` wrapper that uses the encrypted login (see GitHub credentials) |
@@ -114,7 +118,8 @@ No proot or Ubuntu installation is needed once this is applied.
 
 Packages, by part: `copilot` → `nodejs` (if missing) `glibc-repo glibc-runner`;
 `scroll` → `tmux`; `neovim` → `neovim tmux lazygit ripgrep fd git termux-api`;
-`vscode` → `tur-repo code-server`; `creds` → `git-credential-manager pass gnupg`; `gh` → `gh`; `pinentry` → `gnupg python termux-api`.
+`vscode` → `tur-repo code-server`; `creds` → `git-credential-manager pass gnupg`; `gh` → `gh`; `pinentry` → `gnupg python termux-api`;
+`amoled` → `tmux termux-api`.
 
 ## Usage
 
@@ -168,6 +173,28 @@ Files that Copilot edits reload automatically and show a "Reloaded" message.
    `$PREFIX/bin/basename`.
 5. **`copilot` says `no platform package found`.** Run `bash scripts/fix-copilot-launcher.sh`
    again (see Step 1). If it reports a missing shared library, reinstall `glibc-runner`.
+
+## AMOLED screens
+
+Text that stays in one place for hours can burn into an AMOLED screen. The `amoled` part:
+
+- **Darker colours:** a pure black background, where AMOLED pixels are off, and soft grey
+  text instead of bright white. The tmux bar is black and dim, and the current tab is marked by
+  blue text, not a bright block.
+- **A black screen when idle:** after 5 minutes without a key or tap, tmux shows a black
+  screen. Any key or tap brings the terminal back. Copilot keeps working meanwhile.
+- **`notify "message" [title]`:** a notification with sound and vibration, e.g.
+  `make; notify "build done"`, so you don't have to keep watching the screen. Copilot can
+  run it too. It needs the Termux:API app; without it, the message is printed with a bell.
+
+Turn on **Keep screen on** (long-press the terminal, then **More…**) so the screen shows
+black instead of turning off. That matters because **Android may stop Termux while the
+screen is off**: Termux then loses its priority, and Copilot, Neovim and builds use a lot of
+memory. To see whether that is what happened, check
+`adb shell dumpsys activity exit-info com.termux`: `reason=3 (LOW_MEMORY)` means Android
+ran short of memory. Besides keeping the screen on, closing unused apps helps, as does
+Samsung's **Keep open** (in Recents, tap the Termux icon). The extra-keys bar and Android's
+status bar stay visible; hide the extra keys with **Volume Up + Q** when you don't need them.
 
 ## code-server notes
 
@@ -240,6 +267,7 @@ use one account for Copilot and another for your repos.
 
 ```bash
 vscode-stop; rm -f $PREFIX/bin/cdev $PREFIX/bin/vscode $PREFIX/bin/vscode-stop
+rm -f $PREFIX/bin/tmux-blank $PREFIX/bin/notify ~/.config/tmux/amoled.conf ~/.termux/colors.properties
 rm -f $PREFIX/bin/pinentry-termux   # and its 3 lines in ~/.gnupg/gpg-agent.conf, then:
 gpgconf --reload gpg-agent
 rm -rf ~/.config/nvim ~/.local/share/nvim ~/.tmux.conf

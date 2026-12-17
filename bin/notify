@@ -1,0 +1,10 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# notify "message" [title]: an Android notification with sound and vibration, e.g. when a long
+# job or a Copilot step finishes, so the screen does not have to stay on to check.
+# Needs the Termux:API app; without it, the message is printed with a terminal bell.
+msg="${1:-Done}" title="${2:-Termux}"
+if timeout 10 termux-notification --id termux-notify --title "$title" --content "$msg" \
+    --sound --vibrate 300,150,300 --priority high >/dev/null 2>&1; then
+  exit 0
+fi
+printf '\a%s: %s\n' "$title" "$msg"

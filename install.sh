@@ -11,7 +11,7 @@ TS="$(date +%Y%m%d%H%M%S)"
 BASHRC="$HOME/.bashrc"
 PROPS="$HOME/.termux/termux.properties"
 
-IDS=(copilot scroll keyboard neovim mouseui vscode creds gh pinentry)
+IDS=(copilot scroll keyboard neovim mouseui vscode creds gh pinentry amoled)
 declare -A DESC=(
   [copilot]="Copilot CLI that runs in native Termux (glibc launcher fix)"
   [scroll]="Swipe-scrolling in Copilot CLI (runs it inside tmux)"
@@ -22,6 +22,7 @@ declare -A DESC=(
   [creds]="Encrypted GitHub login for git (Git Credential Manager + pass); asks for a passphrase"
   [gh]="GitHub CLI 'gh', using that encrypted login (adds 'creds' if needed)"
   [pinentry]="GPG passphrase in an Android pop-up (or tmux popup), so git works from Copilot/tmux; unlocked 8 h"
+  [amoled]="AMOLED care: black theme, dim tmux bar, black screen when idle; 'notify' for done alerts"
 )
 RECOMMENDED="copilot scroll keyboard neovim mouseui"
 
@@ -54,6 +55,7 @@ is_installed() {
     creds)    [ "$(git config --global credential.helper 2>/dev/null)" = manager-termux ] && [ -f "$HOME/.password-store/.gpg-id" ] ;;
     gh)       command -v gh >/dev/null && grep -qsxF "$(head -1 "$HERE/config/bashrc.d/gh.sh")" "$BASHRC" ;;
     pinentry) [ -x "$PREFIX/bin/pinentry-termux" ] && grep -qsx "pinentry-program $PREFIX/bin/pinentry-termux" "$HOME/.gnupg/gpg-agent.conf" ;;
+    amoled)   cmp -s "$HERE/config/tmux-amoled.conf" "$HOME/.config/tmux/amoled.conf" && [ -x "$PREFIX/bin/tmux-blank" ] ;;
   esac
 }
 
@@ -158,6 +160,19 @@ do_pinentry() {
   info "without it, gpg asks in a tmux popup (e.g. over Copilot), else in the terminal."
 }
 
+do_amoled() {
+  pkgs termux-api || true
+  setup_tmux  # its ~/.tmux.conf sources the AMOLED settings
+  backup_copy "$HERE/config/tmux-amoled.conf" "$HOME/.config/tmux/amoled.conf"
+  install -m 755 "$HERE/bin/tmux-blank" "$HERE/bin/notify" "$PREFIX/bin/"
+  backup_copy "$HERE/config/colors-amoled.properties" "$HOME/.termux/colors.properties"
+  command -v termux-reload-settings >/dev/null && termux-reload-settings || true
+  [ -n "${TMUX:-}" ] && tmux source-file "$HOME/.tmux.conf" 2>/dev/null || true
+  info "Turn on Termux's 'Keep screen on' (long-press the terminal, then More): tmux shows black"
+  info "after 5 idle minutes, and Termux stays on screen, so Android keeps it running."
+  info "'notify \"message\"' sends a notification with sound (needs the Termux:API app)."
+}
+
 # ---------------------------------------------------------------- selection
 usage() {
   echo "Usage: bash install.sh [all | <part>...]"
@@ -227,4 +242,5 @@ echo; echo "Done. Run 'source ~/.bashrc' (or restart Termux). Then:"
 [ -n "${want[vscode]:-}" ] && echo "  vscode [dir]      VS Code in the browser; 'vscode-stop' to stop it"
 [ -n "${want[creds]:-}${want[gh]:-}" ] && echo "  gh auth status    Sign in once with the code shown (github.com/login/device)"
 [ -n "${want[pinentry]:-}" ] && echo "  (git push)        GPG passphrase now asked in a pop-up"
+[ -n "${want[amoled]:-}" ] && echo "  notify \"msg\"      A notification with sound, e.g. when a job finishes"
 echo "See README.md for details."
